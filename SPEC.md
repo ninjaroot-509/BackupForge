@@ -6,8 +6,6 @@ Build BackupForge, a production-grade centralized backup and disaster recovery p
 
 GitHub owner: `ninjaroot-509`
 
-Read and strictly follow AGENTS.md.
-
 ## 1. Product vision
 
 Build a secure, reliable, extensible platform that allows administrators to manage backups for multiple servers, operating systems, databases, applications, and storage destinations from one central dashboard.
@@ -176,7 +174,7 @@ Never overwrite a running production system without explicit authorization.
 
 Use the authenticated GitHub account belonging to `ninjaroot-509`.
 
-Follow AGENTS.md for Git identity, commits, issues, pull requests, and attribution.
+Preserve legitimate Git authorship and required attribution.
 
 Create a comprehensive development roadmap.
 
