@@ -38,8 +38,8 @@ def exercise():
         events = restic(dest, key, source, "backup", "fixture")
         dest.snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
         dest.save()
-        snapshots = restic(dest, key, source, "snapshots", dest.snapshot)[0]
-        if not snapshots[0]["id"].startswith(dest.snapshot):
+        response = restic(dest, key, source, "snapshots", dest.snapshot)
+        if not response or not response[0] or not response[0][0].get("id", "").startswith(dest.snapshot):
             raise RuntimeError("Snapshot mismatch")
         restic(dest, key, source, "check", "--read-data")
         target = root / "restore"
