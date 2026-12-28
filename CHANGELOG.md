@@ -1,4 +1,5 @@
 # Unreleased
+- Update Recovery workflow actions to Node 24 compatible versions.
 - Verify the drill does not persist its recovery key or expose it in process arguments.
 - Test selective isolated recovery of one file from a verified snapshot.
 - Test that real repository corruption fails the integrity check and cannot be verified.
