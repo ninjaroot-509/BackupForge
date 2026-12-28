@@ -79,6 +79,31 @@ class RecoveryTests(TestCase):
         self.assertFalse(destination.verified)
         self.assertFalse(Path(destination.directory).exists())
 
+    def test_wrong_key_cannot_restore_and_correct_key_still_recovers(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "fixture").write_bytes(b"synthetic recovery data")
+            host = Server.objects.create(hostname="wrong-key-restore", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-correct-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", "fixture")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            rejected = root / "rejected"
+            rejected.mkdir()
+            with self.assertRaises(subprocess.CalledProcessError):
+                restic(dest, "synthetic-wrong-key", source, "restore", snapshot,
+                       "--target", str(rejected))
+            self.assertEqual(list(rejected.iterdir()), [])
+            self.assertFalse(dest.verified)
+            restored = root / "restored"
+            restored.mkdir()
+            restic(dest, key, source, "check", "--read-data")
+            restic(dest, key, source, "restore", snapshot, "--target", str(restored))
+            self.assertEqual((restored / "fixture").read_bytes(), b"synthetic recovery data")
+
     def test_wrong_key(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
