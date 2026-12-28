@@ -35,6 +35,28 @@ class RecoveryTests(TestCase):
                 restic(dest, key, source, "restore", snapshot, "--target", str(target))
                 self.assertEqual((target / "fixture").read_bytes(), expected)
 
+    def test_selective_restore_only_extracts_requested_file(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "chosen.txt").write_bytes(b"chosen synthetic data")
+            (source / "other.txt").write_bytes(b"other synthetic data")
+            host = Server.objects.create(hostname="selective-fixture", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-selective-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", "chosen.txt", "other.txt")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            restic(dest, key, source, "check", "--read-data")
+            target = root / "restore"
+            target.mkdir()
+            restic(dest, key, source, "restore", snapshot, "--target", str(target),
+                   "--include", "/chosen.txt")
+            self.assertEqual((target / "chosen.txt").read_bytes(), b"chosen synthetic data")
+            self.assertFalse((target / "other.txt").exists())
+            self.assertEqual((source / "other.txt").read_bytes(), b"other synthetic data")
+
     def test_round_trip(self):
         dest = exercise()
         dest.refresh_from_db()
