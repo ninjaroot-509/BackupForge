@@ -2,6 +2,7 @@ import platform
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.test import TestCase
 
@@ -41,6 +42,42 @@ class RecoveryTests(TestCase):
         self.assertEqual(dest.server.system, platform.system())
         self.assertRegex(dest.snapshot, r"^[0-9a-f]{64}$")
         self.assertFalse(Path(dest.directory).exists())
+
+    def test_failed_integrity_check_leaves_snapshot_unverified(self):
+        real_restic = restic
+
+        def fail_check(destination, key, cwd, *args):
+            if args[0] == "check":
+                raise subprocess.CalledProcessError(1, ["restic", "check"])
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=fail_check):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise()
+
+        destination = Destination.objects.get()
+        self.assertRegex(destination.snapshot, r"^[0-9a-f]{64}$")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
+    def test_mismatched_restore_leaves_snapshot_unverified(self):
+        real_restic = restic
+
+        def corrupt_restore(destination, key, cwd, *args):
+            result = real_restic(destination, key, cwd, *args)
+            if args[0] == "restore":
+                target = Path(args[args.index("--target") + 1])
+                (target / "fixture").write_bytes(b"corrupted synthetic restore")
+            return result
+
+        with patch("forge.drill.restic", side_effect=corrupt_restore):
+            with self.assertRaisesMessage(RuntimeError, "Restore mismatch"):
+                exercise()
+
+        destination = Destination.objects.get()
+        self.assertRegex(destination.snapshot, r"^[0-9a-f]{64}$")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
 
     def test_wrong_key(self):
         with TemporaryDirectory() as directory:
