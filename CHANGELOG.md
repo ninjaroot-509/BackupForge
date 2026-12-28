@@ -1,4 +1,5 @@
 # Unreleased
+- Report a missing snapshot as a verification failure instead of an indexing error.
 - Test cleanup and unverified status when restoration fails after partial output.
 - Update Recovery workflow actions to Node 24 compatible versions.
 - Verify the drill does not persist its recovery key or expose it in process arguments.
