@@ -43,6 +43,23 @@ class RecoveryTests(TestCase):
         self.assertRegex(dest.snapshot, r"^[0-9a-f]{64}$")
         self.assertFalse(Path(dest.directory).exists())
 
+    def test_incomplete_backup_is_not_recorded_or_verified(self):
+        real_restic = restic
+
+        def remove_source_before_backup(destination, key, cwd, *args):
+            if args[0] == "backup":
+                (cwd / "fixture").unlink()
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=remove_source_before_backup):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise()
+
+        destination = Destination.objects.get()
+        self.assertEqual(destination.snapshot, "")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_failed_integrity_check_leaves_snapshot_unverified(self):
         real_restic = restic
 
