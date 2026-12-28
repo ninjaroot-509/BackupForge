@@ -1,4 +1,5 @@
 # Unreleased
+- Test that real repository corruption fails the integrity check and cannot be verified.
 - Test that a failed backup of a missing source is never recorded as verified.
 - Test wrong-key restore rejection and subsequent isolated recovery with the correct key.
 - Verify failed integrity checks and mismatched isolated restores never mark snapshots verified.
