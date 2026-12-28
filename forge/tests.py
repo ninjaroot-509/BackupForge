@@ -138,6 +138,29 @@ class RecoveryTests(TestCase):
         self.assertFalse(destination.verified)
         self.assertFalse(Path(destination.directory).exists())
 
+    def test_failed_restore_cleans_partial_output_and_remains_unverified(self):
+        real_restic = restic
+        targets = []
+
+        def fail_restore(destination, key, cwd, *args):
+            if args[0] == "restore":
+                target = Path(args[args.index("--target") + 1])
+                targets.append(target)
+                (target / "fixture").write_bytes(b"partial synthetic output")
+                raise subprocess.CalledProcessError(1, ["restic", "restore"])
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=fail_restore):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise()
+
+        self.assertEqual(len(targets), 1)
+        self.assertFalse(targets[0].exists())
+        destination = Destination.objects.get()
+        self.assertRegex(destination.snapshot, r"^[0-9a-f]{64}$")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_mismatched_restore_leaves_snapshot_unverified(self):
         real_restic = restic
 
