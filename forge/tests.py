@@ -60,6 +60,29 @@ class RecoveryTests(TestCase):
         self.assertFalse(destination.verified)
         self.assertFalse(Path(destination.directory).exists())
 
+    def test_corrupted_repository_fails_integrity_check(self):
+        real_restic = restic
+
+        def corrupt_before_check(destination, key, cwd, *args):
+            if args[0] == "check":
+                packs = list((Path(destination.directory) / "data").glob("*/*"))
+                self.assertTrue(packs)
+                for pack in packs:
+                    pack.chmod(0o600)
+                    data = bytearray(pack.read_bytes())
+                    data[0] ^= 1
+                    pack.write_bytes(data)
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=corrupt_before_check):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise()
+
+        destination = Destination.objects.get()
+        self.assertRegex(destination.snapshot, r"^[0-9a-f]{64}$")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_failed_integrity_check_leaves_snapshot_unverified(self):
         real_restic = restic
 
