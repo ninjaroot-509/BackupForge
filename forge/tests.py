@@ -57,6 +57,22 @@ class RecoveryTests(TestCase):
             self.assertFalse((target / "other.txt").exists())
             self.assertEqual((source / "other.txt").read_bytes(), b"other synthetic data")
 
+    def test_recovery_key_is_not_persisted_or_passed_on_command_line(self):
+        key = "synthetic-secret-boundary-key"
+        run = subprocess.run
+        with patch("forge.drill.secrets.token_urlsafe", return_value=key):
+            with patch("forge.drill.subprocess.run", wraps=run) as calls:
+                destination = exercise()
+
+        self.assertTrue(destination.verified)
+        self.assertGreater(calls.call_count, 0)
+        for call in calls.call_args_list:
+            self.assertNotIn(key, " ".join(call.args[0]))
+            self.assertEqual(call.kwargs["env"]["RESTIC_PASSWORD"], key)
+        for model in (Server, Destination):
+            for row in model.objects.values():
+                self.assertNotIn(key, repr(row))
+
     def test_round_trip(self):
         dest = exercise()
         dest.refresh_from_db()

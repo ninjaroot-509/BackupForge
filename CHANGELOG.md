@@ -1,4 +1,5 @@
 # Unreleased
+- Verify the drill does not persist its recovery key or expose it in process arguments.
 - Test selective isolated recovery of one file from a verified snapshot.
 - Test that real repository corruption fails the integrity check and cannot be verified.
 - Test that a failed backup of a missing source is never recorded as verified.
