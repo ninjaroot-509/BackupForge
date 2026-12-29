@@ -1,4 +1,5 @@
 # Unreleased
+- Test exact nested selective restoration when filenames are shared across directories.
 - Reject ambiguous or malformed snapshot lookup responses before recovery verification.
 - Cover backup and restore timeouts, cleanup and a subsequent isolated recovery drill.
 - Compare relative paths, directories and streamed file hashes for the isolated drill tree.

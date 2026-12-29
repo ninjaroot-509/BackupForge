@@ -44,6 +44,36 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_selective_nested_restore_excludes_same_named_file(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            for folder, contents in (("chosen", b"chosen synthetic data"),
+                                     ("other", b"different synthetic data")):
+                (source / folder).mkdir(parents=True)
+                (source / folder / "report.txt").write_bytes(contents)
+            host = Server.objects.create(hostname="nested-selective", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-nested-selective-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", "chosen", "other")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            target = root / "restore"
+            target.mkdir()
+            inventory = restic(dest, key, source, "ls", snapshot)
+            paths = {entry["path"] for entry in inventory if entry.get("struct_type") == "node"}
+            self.assertIn("/chosen/report.txt", paths)
+            self.assertIn("/other/report.txt", paths)
+            self.assertEqual(list(target.iterdir()), [])
+            restic(dest, key, source, "check", "--read-data")
+            restic(dest, key, source, "restore", snapshot, "--target", str(target),
+                   "--include", "/chosen/report.txt")
+            expected = root / "expected"
+            (expected / "chosen").mkdir(parents=True)
+            (expected / "chosen" / "report.txt").write_bytes(b"chosen synthetic data")
+            self.assertEqual(tree_manifest(target), tree_manifest(expected))
+            self.assertEqual((source / "other" / "report.txt").read_bytes(), b"different synthetic data")
+
     def test_snapshot_response_requires_one_full_id_matching_requested_prefix(self):
         full_id = "a" * 64
         self.assertTrue(snapshot_matches([[{"id": full_id}]], full_id))
