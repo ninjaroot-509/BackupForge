@@ -325,6 +325,38 @@ class RecoveryTests(TestCase):
         self.assertFalse(destination.verified)
         self.assertFalse(Path(destination.directory).exists())
 
+    def test_restore_manifest_mismatch_is_rejected_and_cleaned(self):
+        real_restic = restic
+        for mutation in ("missing", "extra_file", "extra_directory", "symlink"):
+            with self.subTest(mutation=mutation):
+                targets = []
+
+                def mutate_restore(destination, key, cwd, *args):
+                    result = real_restic(destination, key, cwd, *args)
+                    if args[0] == "restore":
+                        target = Path(args[args.index("--target") + 1])
+                        targets.append(target)
+                        fixture = target / "fixture"
+                        if mutation == "missing":
+                            fixture.unlink()
+                        elif mutation == "extra_file":
+                            (target / "unexpected").write_bytes(b"synthetic")
+                        elif mutation == "extra_directory":
+                            (target / "unexpected").mkdir()
+                        else:
+                            fixture.unlink()
+                            fixture.symlink_to(cwd / "fixture")
+                    return result
+
+                with patch("forge.drill.restic", side_effect=mutate_restore):
+                    with self.assertRaisesMessage(RuntimeError, "Restore mismatch"):
+                        exercise()
+                destination = Destination.objects.latest("id")
+                self.assertFalse(destination.verified)
+                self.assertFalse(Path(destination.directory).exists())
+                self.assertEqual(len(targets), 1)
+                self.assertFalse(targets[0].exists())
+
     def test_wrong_key_cannot_restore_and_correct_key_still_recovers(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
