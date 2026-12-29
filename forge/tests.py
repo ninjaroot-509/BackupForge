@@ -3,6 +3,7 @@ import os
 import signal
 import select
 import json
+import logging
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,26 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_failed_restic_output_is_absent_from_report_and_exception_log(self):
+        secret = "synthetic-secret-only-for-test"
+        report = {}
+        failure = subprocess.CalledProcessError(
+            1, ["restic", "init"], stderr=secret.encode()
+        )
+        logger = logging.getLogger("forge.tests.confidentiality")
+        with patch("forge.drill.subprocess.run", side_effect=failure):
+            with self.assertLogs(logger, level="ERROR") as captured:
+                try:
+                    exercise(report=report)
+                except subprocess.CalledProcessError:
+                    logger.exception("Recovery failed")
+                else:
+                    self.fail("Restic failure did not propagate")
+        self.assertFalse(report["verified"])
+        self.assertIsNone(report["restored_files"])
+        self.assertNotIn(secret, repr(report))
+        self.assertNotIn(secret, "\n".join(captured.output))
+
     def test_optional_recovery_report_contains_only_outcome(self):
         report = {"old": "value"}
         destination = exercise(report=report)
