@@ -1,4 +1,5 @@
 # Unreleased
+- Provide an optional path-free outcome report for the disposable recovery drill.
 - Test exact nested selective restoration when filenames are shared across directories.
 - Reject ambiguous or malformed snapshot lookup responses before recovery verification.
 - Cover backup and restore timeouts, cleanup and a subsequent isolated recovery drill.

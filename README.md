@@ -19,4 +19,6 @@ uv sync --locked
 uv run --locked python manage.py test -v 2
 ```
 
-The test registers the current machine and a local repository in an in-memory SQLite database. It generates synthetic data and a temporary password, backs up one file, checks the snapshot and repository, restores into a fresh directory and compares bytes. A separate test exercises a wrong key. The repository and password are discarded. This harness provides no remote enrollment, persistent storage, web interface or production recovery.
+The test registers the current machine and a local repository in an in-memory SQLite database. It generates synthetic data and a temporary password, backs up a small nested tree, checks the snapshot and repository, restores into a fresh directory and compares its manifest. A separate test exercises a wrong key. The repository and password are discarded. This harness provides no remote enrollment, persistent storage, web interface or production recovery.
+
+Python callers may pass a dictionary as `exercise(report=report)` to receive `verified`, `duration_seconds` (monotonic elapsed time) and `restored_files`. The report is populated even if the drill raises; `restored_files` is `None` when the restored tree could not be inventoried. It contains no paths or credentials. Without this option, the existing return value and exceptions remain unchanged.

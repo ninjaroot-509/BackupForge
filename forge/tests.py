@@ -44,6 +44,48 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_optional_recovery_report_contains_only_outcome(self):
+        report = {"old": "value"}
+        destination = exercise(report=report)
+        self.assertTrue(destination.verified)
+        self.assertEqual(set(report), {"verified", "restored_files", "duration_seconds"})
+        self.assertTrue(report["verified"])
+        self.assertEqual(report["restored_files"], 2)
+        self.assertGreaterEqual(report["duration_seconds"], 0)
+        self.assertNotIn(destination.directory, repr(report))
+
+    def test_failed_recovery_report_records_unverified_outcome(self):
+        report = {}
+        real_restic = restic
+
+        def corrupt_restore(destination, key, cwd, *args):
+            result = real_restic(destination, key, cwd, *args)
+            if args[0] == "restore":
+                target = Path(args[args.index("--target") + 1])
+                (target / "fixture").write_bytes(b"changed synthetic data")
+            return result
+
+        with patch("forge.drill.restic", side_effect=corrupt_restore):
+            with self.assertRaisesMessage(RuntimeError, "Restore mismatch"):
+                exercise(report=report)
+        self.assertEqual(set(report), {"verified", "restored_files", "duration_seconds"})
+        self.assertFalse(report["verified"])
+        self.assertEqual(report["restored_files"], 2)
+        self.assertGreaterEqual(report["duration_seconds"], 0)
+        destination = Destination.objects.get()
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+        self.assertNotIn(destination.directory, repr(report))
+
+    def test_report_marks_file_count_unknown_when_restore_never_runs(self):
+        report = {}
+        with patch("forge.drill.restic", side_effect=subprocess.TimeoutExpired(["restic"], 120)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                exercise(report=report)
+        self.assertFalse(report["verified"])
+        self.assertIsNone(report["restored_files"])
+        self.assertGreaterEqual(report["duration_seconds"], 0)
+
     def test_selective_nested_restore_excludes_same_named_file(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
