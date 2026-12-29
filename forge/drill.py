@@ -3,6 +3,7 @@ import json
 import hashlib
 import os
 import platform
+import re
 import secrets
 import stat
 import subprocess
@@ -57,6 +58,17 @@ def restic(destination, key, cwd, *args):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def snapshot_matches(response, requested):
+    if not isinstance(requested, str) or not re.fullmatch(r"[0-9a-f]{1,64}", requested):
+        return False
+    if (not isinstance(response, list) or len(response) != 1
+            or not isinstance(response[0], list) or len(response[0]) != 1
+            or not isinstance(response[0][0], dict)):
+        return False
+    full_id = response[0][0].get("id")
+    return isinstance(full_id, str) and bool(re.fullmatch(r"[0-9a-f]{64}", full_id)) and full_id.startswith(requested)
+
+
 def exercise():
     host, _ = Server.objects.get_or_create(
         hostname=platform.node(), defaults={"system": platform.system()}
@@ -96,7 +108,7 @@ def exercise():
         dest.snapshot = snapshot
         dest.save()
         response = restic(dest, key, source, "snapshots", dest.snapshot)
-        if not response or not response[0] or not response[0][0].get("id", "").startswith(dest.snapshot):
+        if not snapshot_matches(response, dest.snapshot):
             raise RuntimeError("Snapshot mismatch")
         restic(dest, key, source, "check", "--read-data")
         target = root / "restore"

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
-from .drill import exercise, restic, tree_manifest
+from .drill import exercise, restic, tree_manifest, snapshot_matches
 from .models import Destination, Server
 
 
@@ -44,6 +44,37 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_snapshot_response_requires_one_full_id_matching_requested_prefix(self):
+        full_id = "a" * 64
+        self.assertTrue(snapshot_matches([[{"id": full_id}]], full_id))
+        self.assertTrue(snapshot_matches([[{"id": full_id}]], full_id[:8]))
+        for response, requested in (
+            ([], full_id), ([[]], full_id), ([[{"id": full_id}, {"id": full_id}]], full_id),
+            ([[{"id": full_id}], [{"id": full_id}]], full_id),
+            ([[{"id": full_id[:8]}]], full_id[:8]), ([[{"id": "b" * 64}]], full_id[:8]),
+            ([[{}]], full_id), ([[{"id": None}]], full_id), ([{}], full_id),
+            ([[{"id": full_id}]], ""), ([[{"id": full_id}]], "a" * 65),
+            ([[{"id": full_id}]], "not-hex"),
+        ):
+            with self.subTest(response=response, requested=requested):
+                self.assertFalse(snapshot_matches(response, requested))
+
+    def test_ambiguous_snapshot_response_remains_unverified(self):
+        real_restic = restic
+
+        def duplicate_snapshot(destination, key, cwd, *args):
+            result = real_restic(destination, key, cwd, *args)
+            if args[0] == "snapshots":
+                result[0].append(result[0][0].copy())
+            return result
+
+        with patch("forge.drill.restic", side_effect=duplicate_snapshot):
+            with self.assertRaisesMessage(RuntimeError, "Snapshot mismatch"):
+                exercise()
+        destination = Destination.objects.get()
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_timeout_during_backup_or_restore_cleans_up_and_allows_new_drill(self):
         real_restic = restic
         for timed_out_command in ("backup", "restore"):
