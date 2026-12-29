@@ -1,4 +1,5 @@
 # Unreleased
+- Cover backup and restore timeouts, cleanup and a subsequent isolated recovery drill.
 - Compare relative paths, directories and streamed file hashes for the isolated drill tree.
 - Reject missing, unexpected or symlinked entries in the disposable restore drill.
 - Test interruption of a real stdin backup and recovery after a retry.

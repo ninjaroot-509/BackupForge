@@ -44,6 +44,38 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_timeout_during_backup_or_restore_cleans_up_and_allows_new_drill(self):
+        real_restic = restic
+        for timed_out_command in ("backup", "restore"):
+            with self.subTest(command=timed_out_command):
+                targets = []
+
+                def timeout_command(destination, key, cwd, *args):
+                    if args[0] == timed_out_command:
+                        if timed_out_command == "restore":
+                            target = Path(args[args.index("--target") + 1])
+                            targets.append(target)
+                            (target / "partial").write_bytes(b"synthetic partial output")
+                        raise subprocess.TimeoutExpired(["restic", timed_out_command], 120)
+                    return real_restic(destination, key, cwd, *args)
+
+                with patch("forge.drill.restic", side_effect=timeout_command):
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        exercise()
+                destination = Destination.objects.latest("id")
+                self.assertFalse(destination.verified)
+                if timed_out_command == "backup":
+                    self.assertEqual(destination.snapshot, "")
+                else:
+                    self.assertRegex(destination.snapshot, r"^[0-9a-f]{64}$")
+                    self.assertEqual(len(targets), 1)
+                    self.assertFalse(targets[0].exists())
+                self.assertFalse(Path(destination.directory).exists())
+                retried = exercise()
+                self.assertTrue(retried.verified)
+                self.assertRegex(retried.snapshot, r"^[0-9a-f]{64}$")
+                self.assertFalse(Path(retried.directory).exists())
+
     def test_manifest_rejects_directory_replaced_by_symlink(self):
         with TemporaryDirectory() as directory:
             root = Path(directory) / "root"
