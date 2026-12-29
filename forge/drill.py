@@ -6,7 +6,7 @@ import platform
 import secrets
 import stat
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from .models import Destination, Server
@@ -15,28 +15,33 @@ from .models import Destination, Server
 def tree_manifest(root):
     """Describe an isolated tree without traversing links or special files."""
     manifest = {}
-    def fail_walk(error):
-        raise error
-
-    for directory, directories, files in os.walk(root, followlinks=False, onerror=fail_walk):
-        for name in directories + files:
-            path = Path(directory) / name
-            relative = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                raise RuntimeError("Restore mismatch")
-            if path.is_dir():
-                manifest[relative] = ("directory", None)
-            elif path.is_file():
-                digest = hashlib.sha256()
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(fd, "rb") as stream:
-                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                        raise RuntimeError("Restore mismatch")
-                    for block in iter(lambda: stream.read(65536), b""):
+    def visit(directory_fd, prefix):
+        for name in os.listdir(directory_fd):
+            relative = (prefix / name).as_posix()
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+            try:
+                mode = os.fstat(fd).st_mode
+                if stat.S_ISDIR(mode):
+                    manifest[relative] = ("directory", None)
+                    visit(fd, prefix / name)
+                elif stat.S_ISREG(mode):
+                    digest = hashlib.sha256()
+                    while block := os.read(fd, 65536):
                         digest.update(block)
-                manifest[relative] = ("file", digest.hexdigest())
-            else:
-                raise RuntimeError("Restore mismatch")
+                    manifest[relative] = ("file", digest.hexdigest())
+                else:
+                    raise RuntimeError("Restore mismatch")
+            finally:
+                os.close(fd)
+
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            visit(root_fd, PurePosixPath())
+        finally:
+            os.close(root_fd)
+    except OSError as error:
+        raise RuntimeError("Restore mismatch") from error
     return manifest
 
 
@@ -47,7 +52,7 @@ def restic(destination, key, cwd, *args):
                       "RESTIC_PASSWORD": key},
         capture_output=True, check=True, timeout=120,
     )
-    if args[0] not in ("backup", "snapshots"):
+    if args[0] not in ("backup", "snapshots", "ls"):
         return []
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -72,6 +77,22 @@ def exercise():
         snapshot = next((e["snapshot_id"] for e in events if e.get("snapshot_id")), None)
         if not snapshot:
             raise RuntimeError("Backup did not return a snapshot ID")
+        entries = restic(dest, key, source, "ls", snapshot)
+        inventory = {}
+        for entry in entries:
+            if entry.get("struct_type") != "node":
+                continue
+            path = entry.get("path", "")
+            parts = path.split("/")
+            if not path.startswith("/") or any(p in ("", ".", "..") for p in parts[1:]):
+                raise RuntimeError("Backup inventory mismatch")
+            relative = "/".join(parts[1:])
+            kind = {"file": "file", "dir": "directory"}.get(entry.get("type"))
+            if not kind or relative in inventory:
+                raise RuntimeError("Backup inventory mismatch")
+            inventory[relative] = kind
+        if inventory != {path: item[0] for path, item in expected_manifest.items()}:
+            raise RuntimeError("Backup inventory mismatch")
         dest.snapshot = snapshot
         dest.save()
         response = restic(dest, key, source, "snapshots", dest.snapshot)
