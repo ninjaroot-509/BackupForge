@@ -71,7 +71,12 @@ def snapshot_matches(response, requested):
 
 
 def exercise(*, report=None):
-    """Run the disposable drill; optionally populate a path-free outcome report."""
+    """Run the drill and optionally report its path-free outcome.
+
+    restored_files counts observed regular files after a complete inventory,
+    even if the manifest differs. None means no complete inventory was made;
+    only verified indicates that the complete recovery was validated.
+    """
     started = time.monotonic()
     outcome = {"verified": False, "restored_files": None}
     try:

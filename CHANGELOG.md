@@ -1,4 +1,5 @@
 # Unreleased
+- Clarify observed recovery file counts and cover incomplete and failed extractions.
 - Test that captured Restic stderr is absent from the recovery report and standard exception log.
 - Provide an optional path-free outcome report for the disposable recovery drill.
 - Test exact nested selective restoration when filenames are shared across directories.
