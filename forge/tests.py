@@ -327,7 +327,8 @@ class RecoveryTests(TestCase):
 
     def test_restore_manifest_mismatch_is_rejected_and_cleaned(self):
         real_restic = restic
-        for mutation in ("missing", "extra_file", "extra_directory", "symlink"):
+        for mutation in ("missing", "extra_file", "extra_directory", "symlink",
+                         "nested_missing", "nested_modified", "nested_extra", "nested_symlink"):
             with self.subTest(mutation=mutation):
                 targets = []
 
@@ -343,9 +344,18 @@ class RecoveryTests(TestCase):
                             (target / "unexpected").write_bytes(b"synthetic")
                         elif mutation == "extra_directory":
                             (target / "unexpected").mkdir()
-                        else:
+                        elif mutation == "symlink":
                             fixture.unlink()
                             fixture.symlink_to(cwd / "fixture")
+                        elif mutation == "nested_missing":
+                            (target / "nested" / "fixture").unlink()
+                        elif mutation == "nested_modified":
+                            (target / "nested" / "fixture").write_bytes(b"changed")
+                        elif mutation == "nested_extra":
+                            (target / "nested" / "unexpected").write_bytes(b"synthetic")
+                        else:
+                            (target / "nested" / "fixture").unlink()
+                            (target / "nested" / "fixture").symlink_to(cwd / "fixture")
                     return result
 
                 with patch("forge.drill.restic", side_effect=mutate_restore):
