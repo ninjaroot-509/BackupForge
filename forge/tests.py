@@ -107,6 +107,46 @@ class RecoveryTests(TestCase):
         self.assertIsNone(report["restored_files"])
         self.assertGreaterEqual(report["duration_seconds"], 0)
 
+    def test_report_counts_observed_files_when_restore_is_incomplete(self):
+        report = {}
+        real_restic = restic
+
+        def incomplete_restore(destination, key, cwd, *args):
+            result = real_restic(destination, key, cwd, *args)
+            if args[0] == "restore":
+                target = Path(args[args.index("--target") + 1])
+                (target / "nested" / "fixture").unlink()
+            return result
+
+        with patch("forge.drill.restic", side_effect=incomplete_restore):
+            with self.assertRaisesMessage(RuntimeError, "Restore mismatch"):
+                exercise(report=report)
+        self.assertFalse(report["verified"])
+        self.assertEqual(report["restored_files"], 1)
+        destination = Destination.objects.get()
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
+    def test_report_does_not_count_partial_output_after_restore_failure(self):
+        report = {}
+        real_restic = restic
+
+        def fail_restore(destination, key, cwd, *args):
+            if args[0] == "restore":
+                target = Path(args[args.index("--target") + 1])
+                (target / "partial").write_bytes(b"synthetic partial output")
+                raise subprocess.CalledProcessError(1, ["restic", "restore"])
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=fail_restore):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise(report=report)
+        self.assertFalse(report["verified"])
+        self.assertIsNone(report["restored_files"])
+        destination = Destination.objects.get()
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_selective_nested_restore_excludes_same_named_file(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
