@@ -1,4 +1,5 @@
 # Unreleased
+- Test interruption of a real stdin backup and recovery after a retry.
 - Report a missing backup snapshot ID as an explicit recovery drill failure.
 - Report a missing snapshot as a verification failure instead of an indexing error.
 - Test cleanup and unverified status when restoration fails after partial output.

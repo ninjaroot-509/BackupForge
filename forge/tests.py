@@ -1,5 +1,11 @@
 import platform
+import os
+import signal
+import select
+import json
 import subprocess
+import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -10,7 +16,111 @@ from .drill import exercise, restic
 from .models import Destination, Server
 
 
+def wait_for_backup_status(stream, timeout, max_buffer=65536):
+    deadline = time.monotonic() + timeout
+    pending = b""
+    os.set_blocking(stream.fileno(), False)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Restic did not report backup progress")
+        ready, _, _ = select.select([stream], [], [], remaining)
+        if not ready:
+            raise TimeoutError("Restic did not report backup progress")
+        try:
+            chunk = os.read(stream.fileno(), min(4096, max_buffer + 1 - len(pending)))
+        except BlockingIOError:
+            continue
+        if not chunk:
+            raise EOFError("Restic ended before reporting progress")
+        pending += chunk
+        if len(pending) > max_buffer:
+            raise ValueError("Restic progress buffer exceeded limit")
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            if json.loads(line).get("message_type") == "status":
+                return
+
+
 class RecoveryTests(TestCase):
+    def test_partial_progress_line_times_out_and_child_is_cleaned_up(self):
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import os,time; os.write(1, b'{'); time.sleep(30)"],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            with self.assertRaises(TimeoutError):
+                wait_for_backup_status(process.stdout, 0.5)
+        finally:
+            process.kill()
+            process.wait(timeout=5)
+            process.stdout.close()
+        self.assertIsNotNone(process.returncode)
+
+    def test_interrupted_stdin_backup_can_be_retried_and_restored(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            host = Server.objects.create(hostname="interruption-fixture", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-interruption-key"
+            restic(dest, key, root, "init")
+            env = {"PATH": os.environ["PATH"], "HOME": str(root), "RESTIC_PASSWORD": key,
+                   "RESTIC_PROGRESS_FPS": "2"}
+            process = subprocess.Popen(
+                ["restic", "--no-cache", "--json", "-r", dest.directory, "backup", "--stdin",
+                 "--stdin-filename", "fixture"],
+                cwd=root, env=env, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            )
+            try:
+                process.stdin.write(b"synthetic partial data")
+                process.stdin.flush()
+                locks = Path(dest.directory) / "locks"
+                wait_for_backup_status(process.stdout, 30)
+                lock_files = list(locks.iterdir())
+                self.assertEqual(len(lock_files), 1)
+                lock_info = subprocess.run(
+                    ["restic", "--no-cache", "--no-lock", "-r", dest.directory,
+                     "cat", "lock", lock_files[0].name],
+                    env=env, capture_output=True, check=True, timeout=20,
+                )
+                lock_data = json.loads(lock_info.stdout)
+                self.assertEqual(lock_data["pid"], process.pid)
+                self.assertEqual(lock_data["hostname"], platform.node())
+                process.send_signal(signal.SIGINT)
+                process.stdin.close()
+                process.stdin = None
+                process.communicate(timeout=20)
+                self.assertNotEqual(process.returncode, 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=20)
+                if process.stdin:
+                    process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
+
+            remaining_locks = list(locks.iterdir())
+            self.assertEqual(restic(dest, key, root, "snapshots"), [[]])
+            (root / "fixture").write_bytes(b"synthetic retry data")
+            events = restic(dest, key, root, "backup", "fixture")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            try:
+                restic(dest, key, root, "check", "--read-data")
+            except subprocess.CalledProcessError as error:
+                version = subprocess.run(["restic", "version"], capture_output=True,
+                                         text=True, timeout=20, check=True).stdout.strip()
+                stdout = (error.stdout or b"").decode(errors="replace").replace(key, "[redacted]")
+                stderr = (error.stderr or b"").decode(errors="replace").replace(key, "[redacted]")
+                self.fail(f"{version}; child pid: {process.pid}; lock pid: {lock_data['pid']}; "
+                          f"locks after interruption: {len(remaining_locks)}; "
+                          f"check stdout: {stdout}; stderr: {stderr}")
+            target = root / "restore"
+            target.mkdir()
+            restic(dest, key, root, "restore", snapshot, "--target", str(target))
+            self.assertEqual((target / "fixture").read_bytes(), b"synthetic retry data")
+
     def test_successive_snapshots_restore_their_original_contents(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
