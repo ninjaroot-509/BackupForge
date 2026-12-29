@@ -1,13 +1,48 @@
 """Disposable recovery exercise. No external paths or network targets."""
 import json
+import hashlib
 import os
 import platform
 import secrets
+import stat
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from .models import Destination, Server
+
+
+def tree_manifest(root):
+    """Describe an isolated tree without traversing links or special files."""
+    manifest = {}
+    def visit(directory_fd, prefix):
+        for name in os.listdir(directory_fd):
+            relative = (prefix / name).as_posix()
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+            try:
+                mode = os.fstat(fd).st_mode
+                if stat.S_ISDIR(mode):
+                    manifest[relative] = ("directory", None)
+                    visit(fd, prefix / name)
+                elif stat.S_ISREG(mode):
+                    digest = hashlib.sha256()
+                    while block := os.read(fd, 65536):
+                        digest.update(block)
+                    manifest[relative] = ("file", digest.hexdigest())
+                else:
+                    raise RuntimeError("Restore mismatch")
+            finally:
+                os.close(fd)
+
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            visit(root_fd, PurePosixPath())
+        finally:
+            os.close(root_fd)
+    except OSError as error:
+        raise RuntimeError("Restore mismatch") from error
+    return manifest
 
 
 def restic(destination, key, cwd, *args):
@@ -17,7 +52,7 @@ def restic(destination, key, cwd, *args):
                       "RESTIC_PASSWORD": key},
         capture_output=True, check=True, timeout=120,
     )
-    if args[0] not in ("backup", "snapshots"):
+    if args[0] not in ("backup", "snapshots", "ls"):
         return []
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -35,10 +70,29 @@ def exercise():
         restic(dest, key, source, "init")
         expected = secrets.token_bytes(4096)
         (source / "fixture").write_bytes(expected)
-        events = restic(dest, key, source, "backup", "fixture")
+        (source / "nested").mkdir()
+        (source / "nested" / "fixture").write_bytes(secrets.token_bytes(1024))
+        expected_manifest = tree_manifest(source)
+        events = restic(dest, key, source, "backup", "fixture", "nested")
         snapshot = next((e["snapshot_id"] for e in events if e.get("snapshot_id")), None)
         if not snapshot:
             raise RuntimeError("Backup did not return a snapshot ID")
+        entries = restic(dest, key, source, "ls", snapshot)
+        inventory = {}
+        for entry in entries:
+            if entry.get("struct_type") != "node":
+                continue
+            path = entry.get("path", "")
+            parts = path.split("/")
+            if not path.startswith("/") or any(p in ("", ".", "..") for p in parts[1:]):
+                raise RuntimeError("Backup inventory mismatch")
+            relative = "/".join(parts[1:])
+            kind = {"file": "file", "dir": "directory"}.get(entry.get("type"))
+            if not kind or relative in inventory:
+                raise RuntimeError("Backup inventory mismatch")
+            inventory[relative] = kind
+        if inventory != {path: item[0] for path, item in expected_manifest.items()}:
+            raise RuntimeError("Backup inventory mismatch")
         dest.snapshot = snapshot
         dest.save()
         response = restic(dest, key, source, "snapshots", dest.snapshot)
@@ -48,9 +102,7 @@ def exercise():
         target = root / "restore"
         target.mkdir()
         restic(dest, key, source, "restore", dest.snapshot, "--target", str(target))
-        restored = target / "fixture"
-        if (set(target.iterdir()) != {restored} or restored.is_symlink()
-                or not restored.is_file() or restored.read_bytes() != expected):
+        if tree_manifest(target) != expected_manifest:
             raise RuntimeError("Restore mismatch")
         dest.verified = True
         dest.save()

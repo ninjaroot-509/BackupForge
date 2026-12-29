@@ -3,6 +3,7 @@ import os
 import signal
 import select
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
-from .drill import exercise, restic
+from .drill import exercise, restic, tree_manifest
 from .models import Destination, Server
 
 
@@ -43,6 +44,27 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_manifest_rejects_directory_replaced_by_symlink(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            root.mkdir()
+            child = root / "child"
+            child.mkdir()
+            outside = Path(directory) / "outside"
+            outside.mkdir()
+            (outside / "secret").write_bytes(b"synthetic external data")
+            real_open = os.open
+
+            def replace_before_open(path, flags, *args, **kwargs):
+                if path == "child" and kwargs.get("dir_fd") is not None:
+                    child.rmdir()
+                    child.symlink_to(outside, target_is_directory=True)
+                return real_open(path, flags, *args, **kwargs)
+
+            with patch("forge.drill.os.open", side_effect=replace_before_open):
+                with self.assertRaisesMessage(RuntimeError, "Restore mismatch"):
+                    tree_manifest(root)
+
     def test_partial_progress_line_times_out_and_child_is_cleaned_up(self):
         process = subprocess.Popen(
             [sys.executable, "-c", "import os,time; os.write(1, b'{'); time.sleep(30)"],
@@ -197,12 +219,29 @@ class RecoveryTests(TestCase):
         def remove_source_before_backup(destination, key, cwd, *args):
             if args[0] == "backup":
                 (cwd / "fixture").unlink()
+                shutil.rmtree(cwd / "nested")
             return real_restic(destination, key, cwd, *args)
 
         with patch("forge.drill.restic", side_effect=remove_source_before_backup):
             with self.assertRaises(subprocess.CalledProcessError):
                 exercise()
 
+        destination = Destination.objects.get()
+        self.assertEqual(destination.snapshot, "")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
+    def test_partial_snapshot_inventory_is_not_recorded(self):
+        real_restic = restic
+
+        def omit_fixture(destination, key, cwd, *args):
+            if args[0] == "backup":
+                return real_restic(destination, key, cwd, "backup", "nested")
+            return real_restic(destination, key, cwd, *args)
+
+        with patch("forge.drill.restic", side_effect=omit_fixture):
+            with self.assertRaisesMessage(RuntimeError, "Backup inventory mismatch"):
+                exercise()
         destination = Destination.objects.get()
         self.assertEqual(destination.snapshot, "")
         self.assertFalse(destination.verified)
@@ -327,7 +366,8 @@ class RecoveryTests(TestCase):
 
     def test_restore_manifest_mismatch_is_rejected_and_cleaned(self):
         real_restic = restic
-        for mutation in ("missing", "extra_file", "extra_directory", "symlink"):
+        for mutation in ("missing", "extra_file", "extra_directory", "symlink",
+                         "nested_missing", "nested_modified", "nested_extra", "nested_symlink"):
             with self.subTest(mutation=mutation):
                 targets = []
 
@@ -343,9 +383,18 @@ class RecoveryTests(TestCase):
                             (target / "unexpected").write_bytes(b"synthetic")
                         elif mutation == "extra_directory":
                             (target / "unexpected").mkdir()
-                        else:
+                        elif mutation == "symlink":
                             fixture.unlink()
                             fixture.symlink_to(cwd / "fixture")
+                        elif mutation == "nested_missing":
+                            (target / "nested" / "fixture").unlink()
+                        elif mutation == "nested_modified":
+                            (target / "nested" / "fixture").write_bytes(b"changed")
+                        elif mutation == "nested_extra":
+                            (target / "nested" / "unexpected").write_bytes(b"synthetic")
+                        else:
+                            (target / "nested" / "fixture").unlink()
+                            (target / "nested" / "fixture").symlink_to(cwd / "fixture")
                     return result
 
                 with patch("forge.drill.restic", side_effect=mutate_restore):
