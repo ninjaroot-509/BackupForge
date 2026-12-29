@@ -4,6 +4,7 @@ import signal
 import select
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +16,47 @@ from .drill import exercise, restic
 from .models import Destination, Server
 
 
+def wait_for_backup_status(stream, timeout, max_buffer=65536):
+    deadline = time.monotonic() + timeout
+    pending = b""
+    os.set_blocking(stream.fileno(), False)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Restic did not report backup progress")
+        ready, _, _ = select.select([stream], [], [], remaining)
+        if not ready:
+            raise TimeoutError("Restic did not report backup progress")
+        try:
+            chunk = os.read(stream.fileno(), min(4096, max_buffer + 1 - len(pending)))
+        except BlockingIOError:
+            continue
+        if not chunk:
+            raise EOFError("Restic ended before reporting progress")
+        pending += chunk
+        if len(pending) > max_buffer:
+            raise ValueError("Restic progress buffer exceeded limit")
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            if json.loads(line).get("message_type") == "status":
+                return
+
+
 class RecoveryTests(TestCase):
+    def test_partial_progress_line_times_out_and_child_is_cleaned_up(self):
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import os,time; os.write(1, b'{'); time.sleep(30)"],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            with self.assertRaises(TimeoutError):
+                wait_for_backup_status(process.stdout, 0.5)
+        finally:
+            process.kill()
+            process.wait(timeout=5)
+            process.stdout.close()
+        self.assertIsNotNone(process.returncode)
+
     def test_interrupted_stdin_backup_can_be_retried_and_restored(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -34,20 +75,8 @@ class RecoveryTests(TestCase):
             try:
                 process.stdin.write(b"synthetic partial data")
                 process.stdin.flush()
-                deadline = time.monotonic() + 30
                 locks = Path(dest.directory) / "locks"
-                while time.monotonic() < deadline:
-                    ready, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
-                    if not ready:
-                        break
-                    line = process.stdout.readline()
-                    if not line:
-                        break
-                    if json.loads(line).get("message_type") == "status":
-                        break
-                else:
-                    self.fail("Restic did not report backup progress")
-                self.assertTrue(ready and line and json.loads(line).get("message_type") == "status")
+                wait_for_backup_status(process.stdout, 30)
                 lock_files = list(locks.iterdir())
                 self.assertEqual(len(lock_files), 1)
                 lock_info = subprocess.run(
