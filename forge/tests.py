@@ -1,5 +1,8 @@
 import platform
+import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,6 +14,49 @@ from .models import Destination, Server
 
 
 class RecoveryTests(TestCase):
+    def test_interrupted_stdin_backup_can_be_retried_and_restored(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            host = Server.objects.create(hostname="interruption-fixture", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-interruption-key"
+            restic(dest, key, root, "init")
+            env = {"PATH": os.environ["PATH"], "HOME": str(root), "RESTIC_PASSWORD": key}
+            process = subprocess.Popen(
+                ["restic", "--no-cache", "-r", dest.directory, "backup", "--stdin",
+                 "--stdin-filename", "fixture"],
+                cwd=root, env=env, stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                process.stdin.write(b"synthetic partial data")
+                process.stdin.flush()
+                deadline = time.monotonic() + 30
+                locks = Path(dest.directory) / "locks"
+                while time.monotonic() < deadline and process.poll() is None:
+                    if any(locks.iterdir()):
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("Restic did not acquire a repository lock")
+                process.send_signal(signal.SIGINT)
+                self.assertNotEqual(process.wait(timeout=20), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=20)
+                process.stdin.close()
+
+            self.assertEqual(restic(dest, key, root, "snapshots"), [[]])
+            (root / "fixture").write_bytes(b"synthetic retry data")
+            events = restic(dest, key, root, "backup", "fixture")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            restic(dest, key, root, "check", "--read-data")
+            target = root / "restore"
+            target.mkdir()
+            restic(dest, key, root, "restore", snapshot, "--target", str(target))
+            self.assertEqual((target / "fixture").read_bytes(), b"synthetic retry data")
+
     def test_successive_snapshots_restore_their_original_contents(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
