@@ -7,6 +7,7 @@ import re
 import secrets
 import stat
 import subprocess
+import time
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -69,7 +70,19 @@ def snapshot_matches(response, requested):
     return isinstance(full_id, str) and bool(re.fullmatch(r"[0-9a-f]{64}", full_id)) and full_id.startswith(requested)
 
 
-def exercise():
+def exercise(*, report=None):
+    """Run the disposable drill; optionally populate a path-free outcome report."""
+    started = time.monotonic()
+    outcome = {"verified": False, "restored_files": None}
+    try:
+        return _exercise(outcome)
+    finally:
+        if report is not None:
+            report.clear()
+            report.update(outcome, duration_seconds=time.monotonic() - started)
+
+
+def _exercise(outcome):
     host, _ = Server.objects.get_or_create(
         hostname=platform.node(), defaults={"system": platform.system()}
     )
@@ -114,8 +127,11 @@ def exercise():
         target = root / "restore"
         target.mkdir()
         restic(dest, key, source, "restore", dest.snapshot, "--target", str(target))
-        if tree_manifest(target) != expected_manifest:
+        restored_manifest = tree_manifest(target)
+        outcome["restored_files"] = sum(kind == "file" for kind, _ in restored_manifest.values())
+        if restored_manifest != expected_manifest:
             raise RuntimeError("Restore mismatch")
         dest.verified = True
         dest.save()
+        outcome["verified"] = True
         return dest
