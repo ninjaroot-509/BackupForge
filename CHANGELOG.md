@@ -1,4 +1,5 @@
 # Unreleased
+- Report a missing backup snapshot ID as an explicit recovery drill failure.
 - Report a missing snapshot as a verification failure instead of an indexing error.
 - Test cleanup and unverified status when restoration fails after partial output.
 - Update Recovery workflow actions to Node 24 compatible versions.

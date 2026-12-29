@@ -36,7 +36,10 @@ def exercise():
         expected = secrets.token_bytes(4096)
         (source / "fixture").write_bytes(expected)
         events = restic(dest, key, source, "backup", "fixture")
-        dest.snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+        snapshot = next((e["snapshot_id"] for e in events if e.get("snapshot_id")), None)
+        if not snapshot:
+            raise RuntimeError("Backup did not return a snapshot ID")
+        dest.snapshot = snapshot
         dest.save()
         response = restic(dest, key, source, "snapshots", dest.snapshot)
         if not response or not response[0] or not response[0][0].get("id", "").startswith(dest.snapshot):

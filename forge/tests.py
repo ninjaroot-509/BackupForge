@@ -138,6 +138,24 @@ class RecoveryTests(TestCase):
         self.assertFalse(destination.verified)
         self.assertFalse(Path(destination.directory).exists())
 
+    def test_backup_without_snapshot_id_fails_and_cleans_up(self):
+        real_restic = restic
+
+        def missing_summary(destination, key, cwd, *args):
+            result = real_restic(destination, key, cwd, *args)
+            if args[0] == "backup":
+                return [event for event in result if not event.get("snapshot_id")]
+            return result
+
+        with patch("forge.drill.restic", side_effect=missing_summary):
+            with self.assertRaisesMessage(RuntimeError, "Backup did not return a snapshot ID"):
+                exercise()
+
+        destination = Destination.objects.get()
+        self.assertEqual(destination.snapshot, "")
+        self.assertFalse(destination.verified)
+        self.assertFalse(Path(destination.directory).exists())
+
     def test_failed_integrity_check_leaves_snapshot_unverified(self):
         real_restic = restic
 
