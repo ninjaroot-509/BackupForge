@@ -47,11 +47,20 @@ class RecoveryTests(TestCase):
                     process.wait(timeout=20)
                 process.stdin.close()
 
+            remaining_locks = list(locks.iterdir())
             self.assertEqual(restic(dest, key, root, "snapshots"), [[]])
             (root / "fixture").write_bytes(b"synthetic retry data")
             events = restic(dest, key, root, "backup", "fixture")
             snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
-            restic(dest, key, root, "check", "--read-data")
+            try:
+                restic(dest, key, root, "check", "--read-data")
+            except subprocess.CalledProcessError as error:
+                version = subprocess.run(["restic", "version"], capture_output=True,
+                                         text=True, timeout=20, check=True).stdout.strip()
+                stdout = (error.stdout or b"").decode(errors="replace").replace(key, "[redacted]")
+                stderr = (error.stderr or b"").decode(errors="replace").replace(key, "[redacted]")
+                self.fail(f"{version}; locks after interruption: {len(remaining_locks)}; "
+                          f"check stdout: {stdout}; stderr: {stderr}")
             target = root / "restore"
             target.mkdir()
             restic(dest, key, root, "restore", snapshot, "--target", str(target))
