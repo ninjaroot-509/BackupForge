@@ -48,7 +48,9 @@ def exercise():
         target = root / "restore"
         target.mkdir()
         restic(dest, key, source, "restore", dest.snapshot, "--target", str(target))
-        if (target / "fixture").read_bytes() != expected:
+        restored = target / "fixture"
+        if (set(target.iterdir()) != {restored} or restored.is_symlink()
+                or not restored.is_file() or restored.read_bytes() != expected):
             raise RuntimeError("Restore mismatch")
         dest.verified = True
         dest.save()
