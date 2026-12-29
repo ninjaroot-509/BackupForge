@@ -1,6 +1,8 @@
 import platform
 import os
 import signal
+import select
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -21,31 +23,54 @@ class RecoveryTests(TestCase):
             dest = Destination.objects.create(server=host, directory=str(root / "repo"))
             key = "synthetic-interruption-key"
             restic(dest, key, root, "init")
-            env = {"PATH": os.environ["PATH"], "HOME": str(root), "RESTIC_PASSWORD": key}
+            env = {"PATH": os.environ["PATH"], "HOME": str(root), "RESTIC_PASSWORD": key,
+                   "RESTIC_PROGRESS_FPS": "2"}
             process = subprocess.Popen(
-                ["restic", "--no-cache", "-r", dest.directory, "backup", "--stdin",
+                ["restic", "--no-cache", "--json", "-r", dest.directory, "backup", "--stdin",
                  "--stdin-filename", "fixture"],
                 cwd=root, env=env, stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
             )
             try:
                 process.stdin.write(b"synthetic partial data")
                 process.stdin.flush()
                 deadline = time.monotonic() + 30
                 locks = Path(dest.directory) / "locks"
-                while time.monotonic() < deadline and process.poll() is None:
-                    if any(locks.iterdir()):
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
+                    if not ready:
                         break
-                    time.sleep(0.05)
+                    line = process.stdout.readline()
+                    if not line:
+                        break
+                    if json.loads(line).get("message_type") == "status":
+                        break
                 else:
-                    self.fail("Restic did not acquire a repository lock")
+                    self.fail("Restic did not report backup progress")
+                self.assertTrue(ready and line and json.loads(line).get("message_type") == "status")
+                lock_files = list(locks.iterdir())
+                self.assertEqual(len(lock_files), 1)
+                lock_info = subprocess.run(
+                    ["restic", "--no-cache", "--no-lock", "-r", dest.directory,
+                     "cat", "lock", lock_files[0].name],
+                    env=env, capture_output=True, check=True, timeout=20,
+                )
+                lock_data = json.loads(lock_info.stdout)
+                self.assertEqual(lock_data["pid"], process.pid)
+                self.assertEqual(lock_data["hostname"], platform.node())
                 process.send_signal(signal.SIGINT)
-                self.assertNotEqual(process.wait(timeout=20), 0)
+                process.stdin.close()
+                process.stdin = None
+                process.communicate(timeout=20)
+                self.assertNotEqual(process.returncode, 0)
             finally:
                 if process.poll() is None:
                     process.kill()
                     process.wait(timeout=20)
-                process.stdin.close()
+                if process.stdin:
+                    process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
 
             remaining_locks = list(locks.iterdir())
             self.assertEqual(restic(dest, key, root, "snapshots"), [[]])
@@ -59,7 +84,8 @@ class RecoveryTests(TestCase):
                                          text=True, timeout=20, check=True).stdout.strip()
                 stdout = (error.stdout or b"").decode(errors="replace").replace(key, "[redacted]")
                 stderr = (error.stderr or b"").decode(errors="replace").replace(key, "[redacted]")
-                self.fail(f"{version}; locks after interruption: {len(remaining_locks)}; "
+                self.fail(f"{version}; child pid: {process.pid}; lock pid: {lock_data['pid']}; "
+                          f"locks after interruption: {len(remaining_locks)}; "
                           f"check stdout: {stdout}; stderr: {stderr}")
             target = root / "restore"
             target.mkdir()
