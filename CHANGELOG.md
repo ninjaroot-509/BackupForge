@@ -1,4 +1,5 @@
 # Unreleased
+- Preview supplied Restic snapshot JSON by hostname without repository mutation.
 - Add a pure latest-N-per-group retention preview for supplied timezone-aware snapshots.
 - Bound Recovery package installation retries and reserve time for the full test suite.
 - Clarify observed recovery file counts and cover incomplete and failed extractions.
