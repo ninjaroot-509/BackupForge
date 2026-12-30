@@ -357,20 +357,28 @@ class RecoveryTests(TestCase):
             dest = Destination.objects.create(server=host, directory=str(root / "repo"))
             key = "synthetic-incremental-key"
             restic(dest, key, source, "init")
-            fixture = source / "fixture"
-            fixture.write_bytes(b"first version")
-            first_events = restic(dest, key, source, "backup", "fixture")
+            (source / "changed").write_bytes(b"first version")
+            (source / "removed").write_bytes(b"only in first")
+            (source / "unchanged").write_bytes(b"both versions")
+            first_manifest = tree_manifest(source)
+            first_events = restic(dest, key, source, "backup", ".")
             first = next(e["snapshot_id"] for e in first_events if e.get("snapshot_id"))
-            fixture.write_bytes(b"second version")
-            second_events = restic(dest, key, source, "backup", "fixture")
+            (source / "changed").write_bytes(b"second version")
+            (source / "removed").unlink()
+            (source / "added").write_bytes(b"only in second")
+            second_manifest = tree_manifest(source)
+            second_events = restic(dest, key, source, "backup", ".")
             second = next(e["snapshot_id"] for e in second_events if e.get("snapshot_id"))
             self.assertNotEqual(first, second)
+            snapshots = restic(dest, key, source, "snapshots")[0]
+            second_metadata = next(item for item in snapshots if item["id"].startswith(second))
+            self.assertTrue(second_metadata["parent"].startswith(first))
             restic(dest, key, source, "check", "--read-data")
-            for snapshot, expected in ((first, b"first version"), (second, b"second version")):
+            for snapshot, expected in ((first, first_manifest), (second, second_manifest)):
                 target = root / snapshot
                 target.mkdir()
                 restic(dest, key, source, "restore", snapshot, "--target", str(target))
-                self.assertEqual((target / "fixture").read_bytes(), expected)
+                self.assertEqual(tree_manifest(target), expected)
 
     def test_selective_restore_only_extracts_requested_file(self):
         with TemporaryDirectory() as directory:
