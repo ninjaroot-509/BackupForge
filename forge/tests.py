@@ -394,13 +394,12 @@ class RecoveryTests(TestCase):
             restic(dest, key, source, "init")
             events = restic(dest, key, source, "backup", *names)
             snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
-            target = root / "restore"
-            target.mkdir()
-            for path in ("/file[1].txt", "/star*.txt", "/star?.txt", "/bad\\name"):
-                with self.subTest(path=path), self.assertRaises(ValueError):
-                    with restore_literal(dest, key, source, snapshot, path):
-                        pass
-                self.assertEqual(list(target.iterdir()), [])
+            with patch("forge.drill.restic") as command:
+                for path in ("/file[1].txt", "/star*.txt", "/star?.txt", "/bad\\name"):
+                    with self.subTest(path=path), self.assertRaises(ValueError):
+                        with restore_literal(dest, key, source, snapshot, path):
+                            pass
+                command.assert_not_called()
             with restore_literal(dest, key, source, snapshot, "/file1.txt") as restored:
                 self.assertEqual({p.name for p in restored.iterdir()}, {"file1.txt"})
                 self.assertEqual((restored / "file1.txt").read_text(), "file1.txt")

@@ -24,7 +24,7 @@ The test registers the current machine and a local repository in an in-memory SQ
 Python callers may pass a dictionary as `exercise(report=report)` to receive `verified`, `duration_seconds` (monotonic elapsed time) and `restored_files`. The report is populated even if the drill raises; `restored_files` is `None` when the restored tree could not be inventoried. It contains no paths or credentials. Without this option, the existing return value and exceptions remain unchanged.
 
 The disposable drill's `restore_literal` helper rejects paths containing Restic
-pattern characters (`*`, `?`, brackets, or backslash) before extraction. It is
+pattern characters (`*`, `?`, brackets, or backslash) before extraction. It
 creates a fresh temporary destination for each use and removes it when its
 context exits. It is not a production restore API; a future Restore Center must
 validate authorization, destination isolation and restored contents separately.
