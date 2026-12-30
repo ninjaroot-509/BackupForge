@@ -1,5 +1,7 @@
 # Unreleased
 
+- Verify interrupted backups preserve an earlier restorable snapshot.
+
 - Reject invalid timezone offset components in Restic snapshot inventory previews.
 - Preview supplied Restic snapshot JSON by hostname without repository mutation.
 - Add a pure latest-N-per-group retention preview for supplied timezone-aware snapshots.
