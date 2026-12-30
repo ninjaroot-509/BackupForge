@@ -1,5 +1,7 @@
 # Unreleased
 
+- Verify incremental parent metadata and complete manifests across file changes.
+
 - Verify interrupted backups preserve an earlier restorable snapshot.
 
 - Reject invalid timezone offset components in Restic snapshot inventory previews.
