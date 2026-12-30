@@ -79,7 +79,10 @@ def preview_literal_file(manifest, path):
     if not isinstance(manifest, dict):
         raise ValueError("invalid file manifest")
     for name, size in manifest.items():
-        validate_literal_path(name)
+        if (not isinstance(name, str) or not name.startswith("/")
+                or any(part in ("", ".", "..") for part in name[1:].split("/"))
+                or any(ord(char) < 32 or ord(char) == 127 for char in name)):
+            raise ValueError("invalid manifest path")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise ValueError("invalid file size")
     if path not in manifest:

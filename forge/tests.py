@@ -412,11 +412,12 @@ class RecoveryTests(TestCase):
             source.mkdir()
             (source / "chosen.txt").write_bytes(b"synthetic selected data")
             (source / "other.txt").write_bytes(b"synthetic neighbor")
+            (source / "other[1].txt").write_bytes(b"pattern neighbor")
             host = Server.objects.create(hostname="preview-fixture", system="Linux")
             dest = Destination.objects.create(server=host, directory=str(root / "repo"))
             key = "synthetic-preview-key"
             restic(dest, key, source, "init")
-            events = restic(dest, key, source, "backup", "chosen.txt", "other.txt")
+            events = restic(dest, key, source, "backup", "chosen.txt", "other.txt", "other[1].txt")
             snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
             nodes = restic(dest, key, source, "ls", snapshot)
             files = [node for node in nodes if node.get("struct_type") == "node" and node.get("type") == "file"]
