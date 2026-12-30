@@ -59,6 +59,21 @@ def restic(destination, key, cwd, *args):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def restore_literal(destination, key, cwd, snapshot, target, path):
+    """Restore one literal snapshot path in a disposable drill.
+
+    Reject Restic pattern syntax before starting the extraction. This helper
+    does not validate the destination or authorize a production restore.
+    """
+    if (not isinstance(path, str) or not path.startswith("/")
+            or any(part in ("", ".", "..") for part in path[1:].split("/"))
+            or any(char in path for char in "*?[]\\")
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError("invalid literal restore path")
+    return restic(destination, key, cwd, "restore", snapshot, "--target", str(target),
+                  "--include", path)
+
+
 def snapshot_matches(response, requested):
     if not isinstance(requested, str) or not re.fullmatch(r"[0-9a-f]{1,64}", requested):
         return False

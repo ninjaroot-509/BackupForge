@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reject Restic pattern characters in disposable literal restore paths.
+
 - Verify incremental parent metadata and complete manifests across file changes.
 
 - Verify interrupted backups preserve an earlier restorable snapshot.

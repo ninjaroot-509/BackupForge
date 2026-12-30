@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
-from .drill import exercise, restic, tree_manifest, snapshot_matches
+from .drill import exercise, restic, restore_literal, tree_manifest, snapshot_matches
 from .models import Destination, Server
 
 
@@ -379,6 +379,30 @@ class RecoveryTests(TestCase):
                 target.mkdir()
                 restic(dest, key, source, "restore", snapshot, "--target", str(target))
                 self.assertEqual(tree_manifest(target), expected)
+
+    def test_literal_restore_rejects_patterns_before_extraction(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            names = ("file[1].txt", "file1.txt", "star*.txt", "starx.txt")
+            for name in names:
+                (source / name).write_text(name)
+            host = Server.objects.create(hostname="literal-fixture", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-literal-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", *names)
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            target = root / "restore"
+            target.mkdir()
+            for path in ("/file[1].txt", "/star*.txt", "/star?.txt", "/bad\\name"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    restore_literal(dest, key, source, snapshot, target, path)
+                self.assertEqual(list(target.iterdir()), [])
+            restore_literal(dest, key, source, snapshot, target, "/file1.txt")
+            self.assertEqual({p.name for p in target.iterdir()}, {"file1.txt"})
+            self.assertEqual((target / "file1.txt").read_text(), "file1.txt")
 
     def test_selective_restore_only_extracts_requested_file(self):
         with TemporaryDirectory() as directory:
