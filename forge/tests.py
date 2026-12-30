@@ -405,6 +405,22 @@ class RecoveryTests(TestCase):
                 self.assertEqual((restored / "file1.txt").read_text(), "file1.txt")
             self.assertFalse(restored.exists())
 
+    def test_literal_restore_rejects_missing_selection(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "fixture").write_text("synthetic")
+            host = Server.objects.create(hostname="missing-selection", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", "fixture")
+            snapshot = next(event["snapshot_id"] for event in events if event.get("snapshot_id"))
+            with self.assertRaisesMessage(RuntimeError, "Restore selection missing"):
+                with restore_literal(dest, key, source, snapshot, "/absent"):
+                    pass
+
     def test_literal_preview_matches_isolated_restore_without_writes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

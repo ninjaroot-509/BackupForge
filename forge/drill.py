@@ -109,6 +109,8 @@ def restore_literal(destination, key, cwd, snapshot, path):
             raise ValueError("restore destination already exists") from error
         restic(destination, key, cwd, "restore", snapshot, "--target", str(target),
                "--include", path)
+        if path[1:] not in tree_manifest(target):
+            raise RuntimeError("Restore selection missing")
         yield target
 
 

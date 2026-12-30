@@ -26,7 +26,8 @@ Python callers may pass a dictionary as `exercise(report=report)` to receive `ve
 The disposable drill's `restore_literal` helper rejects paths containing Restic
 pattern characters (`*`, `?`, brackets, or backslash) before extraction. It
 creates a fresh temporary destination for each use and removes it when its
-context exits. It is not a production restore API; a future Restore Center must
+context exits. It rejects an absent selection and links or special files in the
+extracted tree, but does not verify file contents. It is not a production restore API; a future Restore Center must
 validate authorization, destination isolation and restored contents separately.
 
 `preview_literal_file` is a pure one-file count and byte estimate over a supplied

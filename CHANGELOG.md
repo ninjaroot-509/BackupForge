@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reject missing selections and unsupported entries in disposable literal restores.
+
 - Preview a literal file from a supplied manifest without extraction.
 
 - Reserve a fresh temporary destination for literal restore drills.
