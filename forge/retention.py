@@ -43,6 +43,9 @@ def preview_restic_inventory(raw_json, keep):
         match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)", timestamp)
         if not match:
             raise ValueError("invalid snapshot time")
+        offset = match.group(3)
+        if offset != "Z" and (int(offset[1:3]) > 23 or int(offset[4:6]) > 59):
+            raise ValueError("invalid snapshot time")
         fraction = (match.group(2) or "").ljust(9, "0")
         try:
             instant = datetime.fromisoformat(match.group(1) + "." + fraction[:6] + match.group(3).replace("Z", "+00:00"))
