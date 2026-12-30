@@ -20,6 +20,16 @@ class RetentionPreviewTests(SimpleTestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 preview_restic_inventory(payload, 1)
 
+    def test_rejects_invalid_timezone_offset_components(self):
+        entry = {"id": "a" * 64, "hostname": "host"}
+        for offset in ("+01:60", "-12:99", "+24:00"):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                preview_restic_inventory(json.dumps([{**entry, "time": "2026-01-01T12:00:00" + offset}]), 1)
+
+    def test_accepts_valid_timezone_offset_components(self):
+        entry = {"id": "a" * 64, "hostname": "host", "time": "2026-01-01T12:00:00+01:59"}
+        self.assertEqual(len(preview_restic_inventory(json.dumps([entry]), 1).retained), 1)
+
     def test_nanosecond_order_does_not_fall_back_to_id(self):
         entries = [{"id": "a" * 64, "hostname": "host", "time": "2026-01-01T00:00:00.123456001Z"},
                    {"id": "b" * 64, "hostname": "host", "time": "2026-01-01T01:00:00.123456999+01:00"}]
