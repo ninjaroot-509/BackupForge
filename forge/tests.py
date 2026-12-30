@@ -421,6 +421,14 @@ class RecoveryTests(TestCase):
                 with restore_literal(dest, key, source, snapshot, "/absent"):
                     pass
 
+    def test_literal_preview_rejects_file_as_parent_of_another_file(self):
+        for manifest in ({"/a": 1, "/a/b": 2}, {"/a/b": 2, "/a": 1}):
+            with self.subTest(manifest=manifest):
+                with self.assertRaisesMessage(ValueError, "invalid file manifest"):
+                    preview_literal_file(manifest, "/a")
+        self.assertEqual(preview_literal_file({"/a": 1, "/ab/c": 2}, "/a"),
+                         {"files": 1, "bytes": 1})
+
     def test_literal_preview_matches_isolated_restore_without_writes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

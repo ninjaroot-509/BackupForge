@@ -85,6 +85,10 @@ def preview_literal_file(manifest, path):
             raise ValueError("invalid manifest path")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise ValueError("invalid file size")
+    for name in manifest:
+        parts = name.split("/")
+        if any("/".join(parts[:i]) in manifest for i in range(2, len(parts))):
+            raise ValueError("invalid file manifest")
     if path not in manifest:
         raise ValueError("file absent from manifest")
     return {"files": 1, "bytes": manifest[path]}
