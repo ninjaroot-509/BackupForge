@@ -394,15 +394,44 @@ class RecoveryTests(TestCase):
             restic(dest, key, source, "init")
             events = restic(dest, key, source, "backup", *names)
             snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            with patch("forge.drill.restic") as command:
+                for path in ("/file[1].txt", "/star*.txt", "/star?.txt", "/bad\\name"):
+                    with self.subTest(path=path), self.assertRaises(ValueError):
+                        with restore_literal(dest, key, source, snapshot, path):
+                            pass
+                command.assert_not_called()
+            with restore_literal(dest, key, source, snapshot, "/file1.txt") as restored:
+                self.assertEqual({p.name for p in restored.iterdir()}, {"file1.txt"})
+                self.assertEqual((restored / "file1.txt").read_text(), "file1.txt")
+            self.assertFalse(restored.exists())
+
+    def test_literal_restore_refuses_existing_or_symlink_destination(self):
+        from contextlib import nullcontext
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            witness = root / "witness"
+            witness.mkdir()
+            (witness / "fixture").write_text("untouched")
             target = root / "restore"
-            target.mkdir()
-            for path in ("/file[1].txt", "/star*.txt", "/star?.txt", "/bad\\name"):
-                with self.subTest(path=path), self.assertRaises(ValueError):
-                    restore_literal(dest, key, source, snapshot, target, path)
-                self.assertEqual(list(target.iterdir()), [])
-            restore_literal(dest, key, source, snapshot, target, "/file1.txt")
-            self.assertEqual({p.name for p in target.iterdir()}, {"file1.txt"})
-            self.assertEqual((target / "file1.txt").read_text(), "file1.txt")
+            for symlink in (False, True):
+                if symlink:
+                    target.symlink_to(witness, target_is_directory=True)
+                else:
+                    target.mkdir()
+                    (target / "fixture").write_text("untouched")
+                with patch("forge.drill.TemporaryDirectory", return_value=nullcontext(str(root))):
+                    with patch("forge.drill.restic") as command:
+                        with self.assertRaisesMessage(ValueError, "restore destination already exists"):
+                            with restore_literal(None, "synthetic", root, "snapshot", "/fixture"):
+                                pass
+                        command.assert_not_called()
+                self.assertEqual((witness / "fixture").read_text(), "untouched")
+                if symlink:
+                    target.unlink()
+                else:
+                    self.assertEqual((target / "fixture").read_text(), "untouched")
+                    (target / "fixture").unlink()
+                    target.rmdir()
 
     def test_selective_restore_only_extracts_requested_file(self):
         with TemporaryDirectory() as directory:

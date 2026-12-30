@@ -8,6 +8,7 @@ import secrets
 import stat
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -59,19 +60,30 @@ def restic(destination, key, cwd, *args):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
-def restore_literal(destination, key, cwd, snapshot, target, path):
+@contextmanager
+def restore_literal(destination, key, cwd, snapshot, path):
     """Restore one literal snapshot path in a disposable drill.
 
     Reject Restic pattern syntax before starting the extraction. This helper
-    does not validate the destination or authorize a production restore.
+    owns a temporary destination and does not authorize a production restore.
     """
     if (not isinstance(path, str) or not path.startswith("/")
             or any(part in ("", ".", "..") for part in path[1:].split("/"))
             or any(char in path for char in "*?[]\\")
             or any(ord(char) < 32 or ord(char) == 127 for char in path)):
         raise ValueError("invalid literal restore path")
-    return restic(destination, key, cwd, "restore", snapshot, "--target", str(target),
-                  "--include", path)
+    with TemporaryDirectory(prefix="backupforge-restore-") as directory:
+        root = Path(directory)
+        if not stat.S_ISDIR(os.lstat(root).st_mode):
+            raise ValueError("invalid temporary restore directory")
+        target = root / "restore"
+        try:
+            target.mkdir(mode=0o700)
+        except FileExistsError as error:
+            raise ValueError("restore destination already exists") from error
+        restic(destination, key, cwd, "restore", snapshot, "--target", str(target),
+               "--include", path)
+        yield target
 
 
 def snapshot_matches(response, requested):

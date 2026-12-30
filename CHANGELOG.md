@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reserve a fresh temporary destination for literal restore drills.
+
 - Reject Restic pattern characters in disposable literal restore paths.
 
 - Verify incremental parent metadata and complete manifests across file changes.
