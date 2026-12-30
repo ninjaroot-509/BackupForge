@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reject file manifests that list a file as another file’s parent in literal restore previews.
+
 - Preview a literal file from a supplied manifest without extraction.
 
 - Reserve a fresh temporary destination for literal restore drills.
