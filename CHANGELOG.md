@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reject missing selections and unsupported entries in disposable literal restores.
+
 - Reject file manifests that list a file as another file’s parent in literal restore previews.
 
 - Preview a literal file from a supplied manifest without extraction.
