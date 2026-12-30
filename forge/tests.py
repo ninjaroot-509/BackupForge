@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
-from .drill import exercise, restic, restore_literal, tree_manifest, snapshot_matches
+from .drill import exercise, restic, restore_literal, preview_literal_file, tree_manifest, snapshot_matches
 from .models import Destination, Server
 
 
@@ -404,6 +404,39 @@ class RecoveryTests(TestCase):
                 self.assertEqual({p.name for p in restored.iterdir()}, {"file1.txt"})
                 self.assertEqual((restored / "file1.txt").read_text(), "file1.txt")
             self.assertFalse(restored.exists())
+
+    def test_literal_preview_matches_isolated_restore_without_writes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "chosen.txt").write_bytes(b"synthetic selected data")
+            (source / "other.txt").write_bytes(b"synthetic neighbor")
+            host = Server.objects.create(hostname="preview-fixture", system="Linux")
+            dest = Destination.objects.create(server=host, directory=str(root / "repo"))
+            key = "synthetic-preview-key"
+            restic(dest, key, source, "init")
+            events = restic(dest, key, source, "backup", "chosen.txt", "other.txt")
+            snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
+            nodes = restic(dest, key, source, "ls", snapshot)
+            files = [node for node in nodes if node.get("struct_type") == "node" and node.get("type") == "file"]
+            manifest = {node["path"]: node["size"] for node in files}
+            self.assertEqual(len(manifest), len(files))
+            before = tree_manifest(root)
+            preview = preview_literal_file(manifest, "/chosen.txt")
+            self.assertEqual(tree_manifest(root), before)
+            self.assertEqual(preview, {"files": 1, "bytes": len(b"synthetic selected data")})
+            for invalid in ("/missing.txt", "/ch*.txt", "/chosen[.]txt"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    preview_literal_file(manifest, invalid)
+            for bad_size in (-1, True, "1"):
+                with self.subTest(bad_size=bad_size), self.assertRaises(ValueError):
+                    preview_literal_file({"/chosen.txt": bad_size}, "/chosen.txt")
+            with restore_literal(dest, key, source, snapshot, "/chosen.txt") as restored:
+                restored_files = [p for p in restored.rglob("*") if p.is_file()]
+                self.assertEqual(len(restored_files), preview["files"])
+                self.assertEqual(sum(p.stat().st_size for p in restored_files), preview["bytes"])
+                self.assertEqual(restored_files[0].read_bytes(), b"synthetic selected data")
 
     def test_literal_restore_refuses_existing_or_symlink_destination(self):
         from contextlib import nullcontext

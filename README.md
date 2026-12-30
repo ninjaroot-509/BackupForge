@@ -28,3 +28,7 @@ pattern characters (`*`, `?`, brackets, or backslash) before extraction. It
 creates a fresh temporary destination for each use and removes it when its
 context exits. It is not a production restore API; a future Restore Center must
 validate authorization, destination isolation and restored contents separately.
+
+`preview_literal_file` is a pure one-file count and byte estimate over a supplied
+path-to-size manifest. It rejects patterns, missing files and invalid sizes; it
+does not read a repository, authenticate metadata or authorize restoration.

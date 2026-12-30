@@ -60,6 +60,33 @@ def restic(destination, key, cwd, *args):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def validate_literal_path(path):
+    """Reject paths that Restic could interpret as patterns or traversal."""
+    if (not isinstance(path, str) or not path.startswith("/")
+            or any(part in ("", ".", "..") for part in path[1:].split("/"))
+            or any(char in path for char in "*?[]\\")
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError("invalid literal restore path")
+
+
+def preview_literal_file(manifest, path):
+    """Summarize one file from a caller-supplied path-to-size manifest.
+
+    The caller is responsible for obtaining a trustworthy manifest. This
+    pure preview does not access a repository or authorize restoration.
+    """
+    validate_literal_path(path)
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid file manifest")
+    for name, size in manifest.items():
+        validate_literal_path(name)
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError("invalid file size")
+    if path not in manifest:
+        raise ValueError("file absent from manifest")
+    return {"files": 1, "bytes": manifest[path]}
+
+
 @contextmanager
 def restore_literal(destination, key, cwd, snapshot, path):
     """Restore one literal snapshot path in a disposable drill.
@@ -67,11 +94,7 @@ def restore_literal(destination, key, cwd, snapshot, path):
     Reject Restic pattern syntax before starting the extraction. This helper
     owns a temporary destination and does not authorize a production restore.
     """
-    if (not isinstance(path, str) or not path.startswith("/")
-            or any(part in ("", ".", "..") for part in path[1:].split("/"))
-            or any(char in path for char in "*?[]\\")
-            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
-        raise ValueError("invalid literal restore path")
+    validate_literal_path(path)
     with TemporaryDirectory(prefix="backupforge-restore-") as directory:
         root = Path(directory)
         if not stat.S_ISDIR(os.lstat(root).st_mode):

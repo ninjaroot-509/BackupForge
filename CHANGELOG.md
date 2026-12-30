@@ -1,5 +1,7 @@
 # Unreleased
 
+- Preview a literal file from a supplied manifest without extraction.
+
 - Reserve a fresh temporary destination for literal restore drills.
 
 - Reject Restic pattern characters in disposable literal restore paths.
