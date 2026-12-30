@@ -282,6 +282,9 @@ class RecoveryTests(TestCase):
             dest = Destination.objects.create(server=host, directory=str(root / "repo"))
             key = "synthetic-interruption-key"
             restic(dest, key, root, "init")
+            (root / "fixture").write_bytes(b"synthetic original data")
+            initial_events = restic(dest, key, root, "backup", "fixture")
+            initial = next(e["snapshot_id"] for e in initial_events if e.get("snapshot_id"))
             env = {"PATH": os.environ["PATH"], "HOME": str(root), "RESTIC_PASSWORD": key,
                    "RESTIC_PROGRESS_FPS": "2"}
             process = subprocess.Popen(
@@ -320,7 +323,13 @@ class RecoveryTests(TestCase):
                 process.stderr.close()
 
             remaining_locks = list(locks.iterdir())
-            self.assertEqual(restic(dest, key, root, "snapshots"), [[]])
+            snapshots = restic(dest, key, root, "snapshots")[0]
+            self.assertEqual(len(snapshots), 1)
+            self.assertTrue(snapshots[0]["id"].startswith(initial))
+            initial_target = root / "initial-restore"
+            initial_target.mkdir()
+            restic(dest, key, root, "restore", initial, "--target", str(initial_target))
+            self.assertEqual((initial_target / "fixture").read_bytes(), b"synthetic original data")
             (root / "fixture").write_bytes(b"synthetic retry data")
             events = restic(dest, key, root, "backup", "fixture")
             snapshot = next(e["snapshot_id"] for e in events if e.get("snapshot_id"))
