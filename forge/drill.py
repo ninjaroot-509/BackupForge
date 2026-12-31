@@ -49,12 +49,21 @@ def tree_manifest(root):
 
 
 def restic(destination, key, cwd, *args):
-    result = subprocess.run(
-        ["restic", "--no-cache", "--json", "-r", destination.directory, *args],
-        cwd=cwd, env={"PATH": os.environ["PATH"], "HOME": str(cwd.parent),
-                      "RESTIC_PASSWORD": key},
-        capture_output=True, check=True, timeout=120,
-    )
+    failure = None
+    try:
+        result = subprocess.run(
+            ["restic", "--no-cache", "--json", "-r", destination.directory, *args],
+            cwd=cwd, env={"PATH": os.environ["PATH"], "HOME": str(cwd.parent),
+                          "RESTIC_PASSWORD": key},
+            capture_output=True, check=True, timeout=120,
+        )
+    except subprocess.CalledProcessError as error:
+        failure = subprocess.CalledProcessError(error.returncode, "restic")
+    except subprocess.TimeoutExpired as error:
+        failure = subprocess.TimeoutExpired("restic", error.timeout)
+    if failure is not None:
+        # Raise outside the handler so the raw exception is not retained as context.
+        raise failure
     if args[0] not in ("backup", "snapshots", "ls"):
         return []
     return [json.loads(line) for line in result.stdout.splitlines()]

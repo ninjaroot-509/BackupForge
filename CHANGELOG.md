@@ -1,5 +1,7 @@
 # Unreleased
 
+- Remove command arguments and captured output from propagated Restic failures and timeouts.
+
 - Reject missing selections and unsupported entries in disposable literal restores.
 
 - Reject file manifests that list a file as another file’s parent in literal restore previews.
