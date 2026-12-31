@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -45,6 +46,19 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_manifest_failure_does_not_expose_path_in_traceback(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic-private-path"
+            try:
+                tree_manifest(path)
+            except RuntimeError as error:
+                self.assertEqual(str(error), "Restore mismatch")
+                self.assertIsNone(error.__cause__)
+                self.assertIsNone(error.__context__)
+                self.assertNotIn(str(path), "".join(traceback.format_exception(error)))
+            else:
+                self.fail("missing tree should fail")
+
     def test_restic_failures_do_not_expose_sensitive_exception_data(self):
         secret = "synthetic-secret-boundary"
         failures = [
