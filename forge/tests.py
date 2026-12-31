@@ -45,6 +45,26 @@ def wait_for_backup_status(stream, timeout, max_buffer=65536):
 
 
 class RecoveryTests(TestCase):
+    def test_restic_failures_do_not_expose_sensitive_exception_data(self):
+        secret = "synthetic-secret-boundary"
+        failures = [
+            subprocess.CalledProcessError(2, ["restic", secret], output=secret.encode(), stderr=secret.encode()),
+            subprocess.TimeoutExpired(["restic", secret], 120, output=secret.encode(), stderr=secret.encode()),
+        ]
+        destination = Destination(directory=secret)
+        for failure in failures:
+            with self.subTest(error=type(failure).__name__):
+                with patch("forge.drill.subprocess.run", side_effect=failure):
+                    with self.assertRaises(type(failure)) as caught:
+                        restic(destination, secret, Path("/tmp"), "backup", secret)
+                error = caught.exception
+                self.assertNotIn(secret, str(error))
+                self.assertNotIn(secret, repr(error.args))
+                self.assertIsNone(error.stdout)
+                self.assertIsNone(error.stderr)
+                self.assertIsNone(error.__cause__)
+                self.assertIsNone(error.__context__)
+
     def test_failed_restic_output_is_absent_from_report_and_exception_log(self):
         secret = "synthetic-secret-only-for-test"
         report = {}
