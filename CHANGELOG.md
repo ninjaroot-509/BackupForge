@@ -1,5 +1,7 @@
 # Unreleased
 
+- Avoid retaining filesystem paths in errors raised by restore tree inventory.
+
 - Remove command arguments and captured output from propagated Restic failures and timeouts.
 
 - Reject missing selections and unsupported entries in disposable literal restores.

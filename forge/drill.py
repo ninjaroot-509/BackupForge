@@ -43,8 +43,13 @@ def tree_manifest(root):
             visit(root_fd, PurePosixPath())
         finally:
             os.close(root_fd)
-    except OSError as error:
-        raise RuntimeError("Restore mismatch") from error
+    except OSError:
+        failed = True
+    else:
+        failed = False
+    if failed:
+        # Do not retain filesystem paths through an exception context.
+        raise RuntimeError("Restore mismatch")
     return manifest
 
 
